@@ -9,7 +9,7 @@
     "build": "tsc",
     "test": "tsc && rm -rf ./node_modules/.cache && vitest run",
     "preversion": "pnpm test",
-    "postversion": "git add -A && git push origin master --tags"
+    "postversion": "git add -A && git push origin main --tags"
   },
   "files": [
     "lib"
