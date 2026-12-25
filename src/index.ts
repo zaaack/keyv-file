@@ -175,6 +175,12 @@ export class KeyvFile extends EventEmitter implements KeyvStoreAdapter {
     if (this.opts.separatedFile) {
       return this._separated.set(key, value)
     }
+    // Serialize the new entry first. If serialization throws, the entry must not
+    // stay in memory, otherwise it blocks every later write to disk.
+    this.opts.serialize({
+      cache: [[key, value]],
+      lastExpire: this._lastExpire,
+    })
     this._data.set(key, value)
     return this.save()
   }
@@ -198,7 +204,7 @@ export class KeyvFile extends EventEmitter implements KeyvStoreAdapter {
     return res
   }
 
-  public async clear() {
+  public async clear(): Promise<any> {
     if (this.opts.separatedFile) {
       await this._separated.clear()
       this._lastExpire = 0
@@ -272,22 +278,56 @@ export class KeyvFile extends EventEmitter implements KeyvStoreAdapter {
   }
 
   private _savePromise?: Promise<any>
+  private _version = 0
+  private _waiters: Array<{
+    version: number
+    resolve: () => void
+    reject: (err: any) => void
+  }> = []
 
   private save() {
     this.clearExpire()
-    if (this._savePromise) {
-      return this._savePromise
-    }
-    this._savePromise = new Promise<void>((resolve, reject) => {
-      setTimeout(() => {
-        this.saveToDisk()
-          .then(resolve, reject)
-          .finally(() => {
-            this._savePromise = void 0
-          })
-      }, this.opts.writeDelay)
+    const version = ++this._version
+    return new Promise<void>((resolve, reject) => {
+      this._waiters.push({ version, resolve, reject })
+      if (!this._savePromise) {
+        this._savePromise = this._saveLoop()
+      }
     })
-    return this._savePromise
+  }
+
+  private async _saveLoop() {
+    try {
+      while (this._waiters.length > 0) {
+        await new Promise<void>((resolve) => setTimeout(resolve, this.opts.writeDelay))
+        const version = this._version
+        await this.saveToDisk()
+        // Resolve the callers whose changes were part of this write.
+        // Changes that arrived after serialization started stay pending
+        // and are written by the next iteration.
+        const done: typeof this._waiters = []
+        const pending: typeof this._waiters = []
+        for (const waiter of this._waiters) {
+          if (waiter.version <= version) {
+            done.push(waiter)
+          } else {
+            pending.push(waiter)
+          }
+        }
+        this._waiters = pending
+        for (const waiter of done) {
+          waiter.resolve()
+        }
+      }
+    } catch (err) {
+      const waiters = this._waiters
+      this._waiters = []
+      for (const waiter of waiters) {
+        waiter.reject(err)
+      }
+    } finally {
+      this._savePromise = void 0
+    }
   }
 
   public disconnect(): Promise<void> {
