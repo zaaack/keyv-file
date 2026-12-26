@@ -28,3 +28,13 @@ keyvIteratorTests(test, Keyv, store2);
 
 keyvTestSuite(test, Keyv, store3);
 keyvIteratorTests(test, Keyv, store3);
+
+test.it('deleteMany deletes the keys after a missing one', async (t) => {
+  const kv = store();
+  await kv.set('a', 1);
+  await kv.set('b', 2);
+
+  t.expect(await kv.deleteMany(['a', 'missing', 'b'])).toBe(false);
+  t.expect(await kv.get('a')).toBeUndefined();
+  t.expect(await kv.get('b')).toBeUndefined();
+});
