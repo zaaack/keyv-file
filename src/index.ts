@@ -199,7 +199,8 @@ export class KeyvFile extends EventEmitter implements KeyvStoreAdapter {
       let ret = await Promise.all(keys.map((key) => this.delete(key)))
       return ret.every((r) => r)
     }
-    let res = keys.every((key) => this._data.delete(key))
+    // Delete every key first: `every` would stop at the first missing one
+    const res = keys.map((key) => this._data.delete(key)).every(Boolean)
     await this.save()
     return res
   }
